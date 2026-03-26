@@ -1,0 +1,243 @@
+from flask import Flask, request, jsonify, send_from_directory
+import json
+import os
+
+app = Flask(__name__)
+
+ARQUIVO = "dados.json"
+
+# =========================
+# Persistência
+# =========================
+def carregar_lista():
+    if os.path.exists(ARQUIVO):
+        with open(ARQUIVO, "r") as f:
+            return json.load(f)
+    return []
+
+def salvar_lista():
+    with open(ARQUIVO, "w") as f:
+        json.dump(lista, f, indent=4)
+
+lista = carregar_lista()
+
+# =========================
+# Servir imagem
+# =========================
+@app.route("/fundo.jpg")
+def fundo():
+    return send_from_directory(".", "fundo.jpg")
+
+# =========================
+# Frontend
+# =========================
+@app.route("/")
+def home():
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Lista de Animes</title>
+        <style>
+            body {
+                margin: 0;
+                font-family: Arial;
+                background: url('/fundo.jpg') no-repeat center center fixed;
+                background-size: cover;
+                color: white;
+                text-align: center;
+            }
+
+            .container {
+                background: rgba(0,0,0,0.7);
+                padding: 20px;
+                margin: 50px auto;
+                width: 90%;
+                max-width: 500px;
+                border-radius: 15px;
+            }
+
+            input, button {
+                padding: 10px;
+                margin: 5px;
+                border-radius: 8px;
+                border: none;
+            }
+
+            button {
+                background: #ff9800;
+                color: white;
+                cursor: pointer;
+            }
+
+            button:hover {
+                background: #e68900;
+            }
+
+            li {
+                background: rgba(255,255,255,0.1);
+                margin: 10px;
+                padding: 10px;
+                border-radius: 10px;
+                list-style: none;
+            }
+
+            small {
+                display: block;
+                color: #ccc;
+            }
+        </style>
+    </head>
+    <body>
+
+        <div class="container" id="login">
+            <h2>Digite seu nick</h2>
+            <input type="text" id="nick">
+            <br>
+            <button onclick="entrar()">Entrar</button>
+        </div>
+
+        <div class="container" id="app" style="display:none;">
+            <h1>Lista de Animes</h1>
+
+            <input type="text" id="texto" placeholder="Nome do anime">
+            <button onclick="adicionar()">Adicionar</button>
+
+            <ul id="lista"></ul>
+        </div>
+
+        <script>
+            let usuario = "";
+
+            function entrar(){
+                const nick = document.getElementById("nick").value;
+                if(!nick) return alert("Digite um nick!");
+
+                usuario = nick;
+                localStorage.setItem("nick", nick);
+
+                document.getElementById("login").style.display = "none";
+                document.getElementById("app").style.display = "block";
+
+                carregar();
+            }
+
+            async function carregar(){
+                const res = await fetch("/itens");
+                const dados = await res.json();
+
+                const ul = document.getElementById("lista");
+                ul.innerHTML = "";
+
+                dados.forEach(item => {
+                    ul.innerHTML += `
+                        <li>
+                            <b>${item.texto}</b>
+                            <small>Indicado por: ${item.usuario}</small>
+                            <button onclick="editar(${item.id})">Editar</button>
+                            <button onclick="deletar(${item.id})">Excluir</button>
+                        </li>
+                    `;
+                });
+            }
+
+            async function adicionar(){
+                const texto = document.getElementById("texto").value;
+
+                await fetch("/itens", {
+                    method: "POST",
+                    headers: {"Content-Type":"application/json"},
+                    body: JSON.stringify({
+                        texto: texto,
+                        usuario: usuario
+                    })
+                });
+
+                document.getElementById("texto").value="";
+                carregar();
+            }
+
+            async function editar(id){
+                const novo = prompt("Novo nome:");
+                if(!novo) return;
+
+                await fetch("/itens/" + id, {
+                    method: "PUT",
+                    headers: {"Content-Type":"application/json"},
+                    body: JSON.stringify({texto:novo})
+                });
+
+                carregar();
+            }
+
+            async function deletar(id){
+                await fetch("/itens/" + id, {
+                    method: "DELETE"
+                });
+
+                carregar();
+            }
+
+            // Auto login
+            window.onload = () => {
+                const nick = localStorage.getItem("nick");
+
+                if(nick){
+                    usuario = nick;
+                    document.getElementById("login").style.display = "none";
+                    document.getElementById("app").style.display = "block";
+                    carregar();
+                }
+            }
+        </script>
+
+    </body>
+    </html>
+    """
+
+# =========================
+# API
+# =========================
+@app.route("/itens", methods=["GET"])
+def get_itens():
+    return jsonify(lista)
+
+@app.route("/itens", methods=["POST"])
+def add_item():
+    data = request.json
+
+    novo = {
+        "id": (max([i["id"] for i in lista]) + 1) if lista else 1,
+        "texto": data["texto"],
+        "usuario": data.get("usuario", "Anônimo")
+    }
+
+    lista.append(novo)
+    salvar_lista()
+
+    return jsonify(novo)
+
+@app.route("/itens/<int:id>", methods=["PUT"])
+def editar_item(id):
+    for item in lista:
+        if item["id"] == id:
+            item["texto"] = request.json["texto"]
+            salvar_lista()
+            return jsonify(item)
+
+    return jsonify({"erro": "Não encontrado"}), 404
+
+@app.route("/itens/<int:id>", methods=["DELETE"])
+def deletar_item(id):
+    global lista
+    lista = [i for i in lista if i["id"] != id]
+    salvar_lista()
+
+    return jsonify({"mensagem": "Removido"})
+
+# =========================
+# Rodar servidor
+# =========================
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 3000))
+    app.run(host="0.0.0.0", port=port)
